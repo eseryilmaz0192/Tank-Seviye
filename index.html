@@ -276,7 +276,7 @@ function vPano(){
       <div class="sub ${stale?'amb':''}">${lm?'Ölçüm '+fT(lm.t)+' · '+fDur(now-lm.t)+' önce':'ölçüm yok'}</div>
       <div class="tk-vis">${tankSvg(tk,L,l24)}<div>
         <div class="big">${lm?fmt(L,2):'—'} <small>m</small></div>
-        ${l24!=null?`<div class="next">24 saat sonra <b>${fmt(l24,1)} m</b> ${l24>L+0.05?'↑':l24<L-0.05?'↓':'→'}</div>`:''}
+        ${l24!=null?`<div class="next">24 saat sonra <b>${l24>tk.max?'taşar ('+fmt(tk.max,1)+' m üstü)':l24<tk.min?'boşalır ('+fmt(tk.min,1)+' m altı)':fmt(l24,1)+' m'}</b> ${l24>L+0.05?'↑':l24<L-0.05?'↓':'→'}</div>`:''}
       </div></div>
       ${lm?`<div class="status ${sev}">${sev==='ok'?'✓ Önümüzdeki 3 gün sorun yok':lines.map(x=>'⚠ '+say(x)).join('<br>')}</div>`:''}
       ${!S.plan?'<div class="sub warn" style="margin-top:6px">Plan yüklenmedi.</div>':(lm&&!p.length?'<div class="sub warn" style="margin-top:6px">Son ölçüm planın tarih aralığı dışında.</div>':'')}
@@ -445,10 +445,10 @@ function vPlan(){
   const v=$('view');const P=S.plan;const st=S.settings;
   const d=new Date();d.setHours(0,0,0,0);
   v.innerHTML=`<h2>Çözelti planı yükle</h2>
-  <div class="sub">Excel'deki ilk veri satırı (${st.firstRow||2}. satır) aşağıdaki tarihin 00:00'ına denk gelir; her satır 1 saat.</div>
+  <div class="sub">Excel'i seç, sonra Excel'deki günlerden hangisinin <b>bugün</b> olduğunu işaretle.</div>
   <label class="f">Excel dosyası</label><input type="file" id="pf" accept=".xlsx,.xlsm,.xls">
   <div id="sheetBox"></div>
-  <label class="f">İlk satırın tarihi</label><input type="date" id="pd" value="${dtLocal(d).slice(0,10)}">
+  <div id="dayBox"></div>
   <div class="row" style="margin-top:8px"><button class="btn pri" id="pl" ${WB?'':'disabled'}>Planı yükle</button></div>
   <div id="pprev" class="preview"></div>
   <h2>Yüklü plan</h2>
@@ -457,9 +457,23 @@ function vPlan(){
    <div class="row" style="margin-top:10px"><button class="btn dan" id="pdel">Planı kaldır</button></div>`:'<div class="sub">Plan yüklenmedi.</div>'}`;
   const sheetSel=()=>{if(!WB){$('sheetBox').innerHTML='';return;}const vis=WB.SheetNames.filter((n,i)=>!(WB.Workbook&&WB.Workbook.Sheets&&WB.Workbook.Sheets[i]&&WB.Workbook.Sheets[i].Hidden));const def=vis[0]||WB.SheetNames[0];
     $('sheetBox').innerHTML=`<label class="f">Sayfa</label><select id="ps">${WB.SheetNames.map((n,i)=>{const hid=WB.Workbook&&WB.Workbook.Sheets&&WB.Workbook.Sheets[i]&&WB.Workbook.Sheets[i].Hidden;return `<option value="${esc(n)}" ${n===def?'selected':''}>${esc(n)}${hid?' (gizli)':''}</option>`;}).join('')}</select>`;};
-  sheetSel();
-  $('pf').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{WB=XLSX.read(new Uint8Array(rd.result),{type:'array',cellStyles:true});WBNAME=f.name;sheetSel();$('pl').disabled=false;toast('Dosya okundu: '+f.name);}catch(err){toast('Okunamadı: '+err.message);}};rd.readAsArrayBuffer(f);};
-  $('pl').onclick=()=>{if(!WB)return;const sn=$('ps').value;const dv=$('pd').value;if(!dv){toast('Tarih seç');return;}const [y,m,dd]=dv.split('-').map(Number);const start=new Date(y,m-1,dd,0,0,0);
+  const tx=(sh,c)=>{const x=sh[XLSX.utils.encode_cell(c)];return x&&(x.w!=null||x.v!=null)?String(x.w!=null?x.w:x.v).replace(/\r?\n/g,' ').trim():'';};
+  const startOf=()=>{const o=$('pday');if(!o)return null;const r=+o.value;const t0=new Date();t0.setHours(0,0,0,0);return new Date(t0.getTime()-(r-((st.firstRow||2)-1))*H);};
+  const chk=()=>{const box=$('pchk');const sd=startOf();if(!WB||!$('ps')||!sd){box.style.display='none';return;}
+    const sh=WB.Sheets[$('ps').value];const r=(st.firstRow||2)-1+Math.floor((Date.now()-sd.getTime())/H);
+    let gun='';for(let k=r;k>=0&&k>r-30;k--){const a=tx(sh,{r:k,c:0});if(a){gun=a;break;}}
+    box.style.display='block';box.className='status ok';
+    box.innerHTML=`Şu an = Excel'de <b>${esc(gun)} ${esc(tx(sh,{r,c:1}))}</b> satırı.`;};
+  const daySel=()=>{if(!WB||!$('ps')){$('dayBox').innerHTML='';return;}const sh=WB.Sheets[$('ps').value];const rng=XLSX.utils.decode_range(sh['!ref']||'A1');const rows=sh['!rows']||[];
+    const days=[];let firstVis=-1;
+    for(let r=(st.firstRow||2)-1;r<=rng.e.r;r++){const a=tx(sh,{r,c:0});if(a)days.push({r,a,hid:rows[r]&&rows[r].hidden});if(firstVis<0&&!(rows[r]&&rows[r].hidden)&&tx(sh,{r,c:1}))firstVis=r;}
+    if(!days.length){$('dayBox').innerHTML='<div class="sub warn">A sütununda gün adı bulunamadı.</div>';return;}
+    let def=days[0].r;days.forEach(d=>{if(d.r<=firstVis)def=d.r;});
+    $('dayBox').innerHTML=`<label class="f">Bugün Excel'de hangi gün?</label><select id="pday">${days.map(d=>`<option value="${d.r}" ${d.r===def?'selected':''}>${esc(d.a)} — ${d.r+1}. satır</option>`).join('')}</select><div id="pchk" class="status ok" style="display:none"></div>`;
+    $('pday').onchange=chk;chk();};
+  sheetSel();if(WB){$('ps').onchange=daySel;daySel();}
+  $('pf').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{WB=XLSX.read(new Uint8Array(rd.result),{type:'array',cellStyles:true});WBNAME=f.name;sheetSel();$('ps').onchange=daySel;daySel();$('pl').disabled=false;toast('Dosya okundu: '+f.name);}catch(err){toast('Okunamadı: '+err.message);}};rd.readAsArrayBuffer(f);};
+  $('pl').onclick=()=>{if(!WB)return;const sn=$('ps').value;const start=startOf();if(!start){toast('Bugünün gününü seç');return;}
     const rows=planRowsFrom(WB.Sheets[sn],start);if(!rows.length){toast('Sayfada veri bulunamadı; sütun ayarlarını kontrol et');return;}
     const bad=rows.filter(r=>st.tanks.some(t=>netRate(r,t)==null)).length;
     let grid=null;try{grid=gridFrom(WB,WB.Sheets[sn],rows);}catch(e){console.error(e);}
