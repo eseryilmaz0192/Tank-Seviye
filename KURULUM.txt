@@ -1,0 +1,26 @@
+TANK TAKİP — KURULUM (bir kere, ~10 dk)
+
+1) github.com'a gir (Deka Cep için açtığın hesap olabilir).
+2) Sağ üstte "+" > New repository. Adı: tank-takip. Public seç. Create repository.
+3) "uploading an existing file" bağlantısına tıkla. Bu klasördeki dosyaların hepsini
+   (index.html, sw.js, manifest.webmanifest, xlsx.full.min.js, icon-180.png, icon-192.png, icon-512.png)
+   sürükleyip bırak > Commit changes.
+   ÖNEMLİ: tank-takip-ayarlar.json dosyasını GitHub'a YÜKLEME. O dosya tesise özel; sadece telefonda kalacak.
+4) Repo'da Settings > Pages > Source: Deploy from a branch, Branch: main, klasör / (root) > Save.
+5) 1-2 dk sonra adres çıkar: https://KULLANICI-ADIN.github.io/tank-takip/
+6) iPhone'da bu adresi Safari ile aç > Paylaş > Ana Ekrana Ekle.
+
+İLK AÇILIŞ
+- Ayarlar > "Ayar dosyası yükle" > tank-takip-ayarlar.json (Dosyalar uygulamasından seç).
+  Tank adları, m³/m, sınırlar, Excel sütunları ve mesaj anahtar kelimeleri buradan gelir.
+- Plan > Excel'i seç > sayfa (ilk görünür sayfa otomatik seçilir) > ilk satırın tarihi > Planı yükle.
+- Ölçüm > WhatsApp mesajlarını yapıştır > Oku > Kaydet.
+
+Veriler sadece telefonda tutulur. Ara ara Ayarlar > "Yedek al".
+
+TABLO (Excel görüntüsü)
+- Plan yüklendikten ve ölçüm girildikten sonra Tablo sekmesi, plan Excel'inin o anki halini senin biçiminle çizer:
+  geçen saatler siyah, ölçüm satırında ölçülen seviye, sonrası plandaki debilerle hesaplanmış, renkli işaretler Excel'den.
+- 24/36/48/72/96 saat seç > Paylaş (WhatsApp'a direkt gönderilir) ya da İndir.
+- Güncelleme yaparken: GitHub'da eski dosyaların üstüne yenilerini yükle, ayar dosyasını tekrar içe aktar
+  (seviye sütunları I ve O eklendi), planı bir kez daha yükle.
