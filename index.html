@@ -27,7 +27,9 @@ h2{font-size:15px;margin:18px 0 8px;padding-bottom:4px;border-bottom:1px solid v
 .card{background:var(--card);border:1px solid var(--soft);padding:12px;margin-bottom:12px}
 .tank-head{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;flex-wrap:wrap}
 .tank-head .nm{font-weight:800;font-size:17px}
-.tk-vis{display:flex;align-items:center;gap:14px;width:100%;margin-top:8px}.tk-vis .big{font-size:40px}.tank{flex:none;display:block}
+.tk-vis{display:flex;align-items:center;gap:16px;margin-top:10px}.tk-vis .big{font-size:44px}.next{font-size:16px;margin-top:6px}
+.status{margin-top:12px;padding:10px 12px;font-size:15px;line-height:1.45;border-left:4px solid var(--ok);background:rgba(31,122,58,.08)}.status.amb{border-color:var(--amb);background:var(--band-a);color:var(--fg)}.status.red{border-color:var(--red);background:var(--band-r);color:var(--fg)}.status.amb b{color:var(--amb)}.status.red b{color:var(--red)}.status .mut{color:var(--mut);font-size:13px}
+.det{margin-top:10px;border-top:1px solid var(--soft)}.det summary{color:var(--mut);font-weight:600;padding:6px 0}.nm{font-weight:800;font-size:18px}.tank{flex:none;display:block}
 .big{font-size:34px;font-weight:800;letter-spacing:-.03em;line-height:1}
 .big small{font-size:14px;font-weight:600;color:var(--mut)}
 .sub{font-size:12px;color:var(--mut)}
@@ -232,7 +234,7 @@ function deviation(tk){
 }
 
 /* ---------- views ---------- */
-let TAB='pano';const RANGE={};
+let TAB='pano';const RANGE={},OPEN={};
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on',x===b));render();window.scrollTo(0,0);});
 function render(){
   $('appName').textContent=S.settings.appName||'Tank Takip';document.title=S.settings.appName||'Tank Takip';
@@ -263,34 +265,46 @@ function vPano(){
     const al=[];crossings(p,tk).forEach(c=>al.push({src:'p',...c}));if(tr)crossings(tr.pts,tk).forEach(c=>al.push({src:'t',...c}));al.sort((a,b)=>a.t-b.t);
     const dv=deviation(tk);const mm=minMax(p);
     const status=al.length?(al.some(a=>a.cls==='red')?'red':'amb'):'ok';
-    h+=`<div class="card"><div class="tank-head"><div><div class="nm">${esc(tk.name)}</div><div class="sub">${lm?fT(lm.t)+' · '+fDur(Date.now()-lm.t)+' önce':'ölçüm yok'}</div></div>
-      <div class="tk-vis">${tankSvg(tk,lm?lm.lv[tk.id]:null,lm?valAt(p,lm.t+24*H):null)}<div><div class="big">${lm?fmt(lm.lv[tk.id],2):'—'} <small>m</small></div>
-        ${lm?(()=>{const L=lm.lv[tk.id];const pct=Math.round((L-tk.min)/(tk.max-tk.min)*100);const vol=(L-tk.min)*tk.m3pm;const l24=valAt(p,lm.t+24*H);
-          return `<div class="sub">%${Math.max(0,Math.min(100,pct))} dolu · ${Math.round(vol).toLocaleString('tr-TR')} m³</div>${l24!=null?`<div class="sub">24 sa sonra: <b>${fmt(l24,1)} m</b> ${l24>L+0.05?'↑':l24<L-0.05?'↓':'→'}</div>`:''}`;})():''}</div>
-        </div></div>
+    const L=lm?lm.lv[tk.id]:null;const l24=lm?valAt(p,lm.t+24*H):null;const now=Date.now();
+    const soon=al.filter(x=>x.t>=(lm?lm.t:now)-60e3&&x.t<=now+72*H);const fP=soon.find(x=>x.src==='p'),fT2=soon.find(x=>x.src==='t');
+    const say=x=>{const down=x.k==='min'||x.k==='warnLow';const ago=x.t<now;
+      return `<b>${x.src==='p'?'Plana göre':'Bu gidişle'}</b> ${ago?'şu an '+fmt(x.val,1)+" m'"+(down?'nin altında':'nin üstünde'):fT(x.t)+"'de "+fmt(x.val,1)+" m'"+(down?'nin altına iniyor':'nin üstüne çıkıyor')}${ago?'':' <span class="mut">('+fDur(x.t-now)+' sonra)</span>'}`;};
+    const lines=[fP,fT2].filter(Boolean);const sev=lines.some(x=>x.cls==='red')?'red':lines.length?'amb':'ok';
+    const stale=lm&&now-lm.t>4*H;
+    h+=`<div class="card">
+      <div class="nm">${esc(tk.name)}</div>
+      <div class="sub ${stale?'amb':''}">${lm?'Ölçüm '+fT(lm.t)+' · '+fDur(now-lm.t)+' önce':'ölçüm yok'}</div>
+      <div class="tk-vis">${tankSvg(tk,L,l24)}<div>
+        <div class="big">${lm?fmt(L,2):'—'} <small>m</small></div>
+        ${l24!=null?`<div class="next">24 saat sonra <b>${fmt(l24,1)} m</b> ${l24>L+0.05?'↑':l24<L-0.05?'↓':'→'}</div>`:''}
+      </div></div>
+      ${lm?`<div class="status ${sev}">${sev==='ok'?'✓ Önümüzdeki 3 gün sorun yok':lines.map(x=>'⚠ '+say(x)).join('<br>')}</div>`:''}
+      ${!S.plan?'<div class="sub warn" style="margin-top:6px">Plan yüklenmedi.</div>':(lm&&!p.length?'<div class="sub warn" style="margin-top:6px">Son ölçüm planın tarih aralığı dışında.</div>':'')}
+      <details class="det" data-tk="${tk.id}" ${OPEN[tk.id]?'open':''}><summary>Detay</summary>
       <div class="chips">
         ${tr?`<span class="chip">Gidiş: ${tr.slope>=0?'+':''}${fmt(tr.slope*1000,0)} mm/sa (${fmt(tr.slope*tk.m3pm,1)} m³/sa)</span>`:''}
         ${dv?`<span class="chip ${Math.abs(dv.d)>0.3?'amb':''}">Plandan sapma: ${dv.d>=0?'+':''}${fmt(dv.d,2)} m / ${fmt(dv.hrs,0)} sa</span>`:''}
         ${mm?`<span class="chip">Plan min ${fmt(mm.mn.v,1)} m (${fT(mm.mn.t)})</span><span class="chip">Plan maks ${fmt(mm.mx.v,1)} m (${fT(mm.mx.t)})</span>`:''}
-        ${lm&&Date.now()-lm.t>4*H?`<span class="chip amb">Ölçüm ${fDur(Date.now()-lm.t)} eski</span>`:''}<span class="chip ${status}">${status==='ok'?'Sınırlar içinde':status==='red'?'Sınır aşımı bekleniyor':'Uyarı'}</span>
+        ${lm?`<span class="chip">%${Math.max(0,Math.min(100,Math.round((L-tk.min)/(tk.max-tk.min)*100)))} dolu · ${Math.round((L-tk.min)*tk.m3pm).toLocaleString('tr-TR')} m³</span>`:''}
       </div>
       <div class="rng" data-tk="${tk.id}">${['24','72','168','all'].map(r=>`<button data-r="${r}" class="${(RANGE[tk.id]||'72')===r?'on':''}">${r==='all'?'Tümü':r==='24'?'1 gün':r==='72'?'3 gün':'7 gün'}</button>`).join('')}</div>
       <div id="ch_${tk.id}"></div>
       <div class="legend"><span><i style="border-color:var(--plan)"></i>Plana göre</span><span><i style="border-color:var(--trend);border-top-style:dashed"></i>Şu anki gidişle</span><span><i style="border-color:var(--fg);border-top-width:0"></i>● Ölçüm</span></div>
-      ${al.length?`<ul class="alerts">${al.map(a=>`<li><b class="${a.cls==='red'?'warn':'amb'}">${a.src==='p'?'<span class="tag p">PLAN</span>':'<span class="tag t">GİDİŞ</span>'}</b><span>${fT(a.t)} (${a.t>=Date.now()?fDur(a.t-Date.now())+' sonra':fDur(Date.now()-a.t)+' önce, tahmini'}): ${esc(a.txt)}</span></li>`).join('')}</ul>`:(lm?'<div class="sub" style="margin-top:6px">Plan ve mevcut gidiş sınırlar içinde.</div>':'')}
-      ${!S.plan?'<div class="sub warn" style="margin-top:6px">Plan yüklenmedi; sadece gidiş gösteriliyor.</div>':(lm&&!p.length?'<div class="sub warn" style="margin-top:6px">Son ölçüm planın tarih aralığı dışında.</div>':'')}
+      ${al.length?`<ul class="alerts">${al.map(a=>`<li><b class="${a.cls==='red'?'warn':'amb'}">${a.src==='p'?'<span class="tag p">PLAN</span>':'<span class="tag t">GİDİŞ</span>'}</b><span>${fT(a.t)} (${a.t>=Date.now()?fDur(a.t-Date.now())+' sonra':fDur(Date.now()-a.t)+' önce, tahmini'}): ${esc(a.txt)}</span></li>`).join('')}</ul>`:''}
+      </details>
     </div>`;
   });
   // events
   if(S.plan){
     const now=Math.min(...st.tanks.map(tk=>{const l=lastMeas(tk.id);return l?l.t:Date.now();}));
-    const ev=S.plan.rows.filter(r=>r.note&&r.t>=now-H).slice(0,25);
-    h+=`<h2>Plandaki olaylar</h2>`;
+    const ev=S.plan.rows.filter(r=>r.note&&r.t>=now-H).slice(0,5);
+    h+=`<h2>Yaklaşan olaylar</h2>`;
     if(!ev.length)h+=`<div class="sub">Son ölçümden sonra planda not yok.</div>`;
     else h+=`<div class="scroll"><table><tr><th>Zaman</th><th>Not</th>${st.tanks.map(t=>`<th class="n">${esc(t.name)}</th>`).join('')}</tr>${ev.map(r=>`<tr><td>${fT(r.t)}</td><td>${esc(r.note)}</td>${st.tanks.map(t=>{const x=valAt(proj[t.id],r.t);const c=x==null?'':(x<t.min||x>t.max)?'warn':(x<t.warnLow||x>t.warnHigh)?'amb':'';return `<td class="n ${c}">${x==null?'—':fmt(x,1)+' m'}</td>`;}).join('')}</tr>`).join('')}</table></div>`;
   }
   v.innerHTML=h;
-  st.tanks.forEach(tk=>drawChart(tk,proj[tk.id]));
+  st.tanks.forEach(tk=>{if(OPEN[tk.id])drawChart(tk,proj[tk.id]);});
+  v.querySelectorAll('details.det').forEach(d=>d.addEventListener('toggle',()=>{OPEN[d.dataset.tk]=d.open;if(d.open)drawChart(S.settings.tanks.find(t=>t.id===d.dataset.tk),proj[d.dataset.tk]);}));
   v.querySelectorAll('.rng button').forEach(b=>b.onclick=()=>{RANGE[b.parentNode.dataset.tk]=b.dataset.r;vPano();});
 }
 function drawChart(tk,planPts){
