@@ -161,13 +161,17 @@ function parseBody(text){
   return lv;
 }
 /* mesajdaki debiler: Excel başlık adlarıyla (ör. "1200 çekiş 1150", "Deka çekiş 1400") */
-function flowCols(){const st=S.settings;const G=S.plan&&S.plan.grid;if(!G)return [];const seen=new Set();const out=[];
-  st.tanks.forEach(t=>[...t.inCols,...t.outCols].forEach(c=>{c=c.toUpperCase();if(seen.has(c))return;seen.add(c);const nm=String(G.head[colIdx(c)]||'').trim();if(nm)out.push({c,nm});}));
+function flowKeyMap(){const m={};String(S.settings.flowKeysText||'').split(/\n/).forEach(l=>{const x=/^\s*([A-Za-z]{1,2})\s*[:=]\s*(.+)$/.exec(l);if(!x)return;let body=x[2];let rg=null;
+    const r=/\(\s*([0-9.,]+)\s*[-–]\s*([0-9.,]+)\s*\)/.exec(body);if(r){rg=[parseNum(r[1]),parseNum(r[2])];body=body.replace(r[0],'');}
+    m[x[1].toUpperCase()]={keys:body.split(',').map(k=>k.trim()).filter(Boolean),rg};});return m;}
+function flowCols(){const st=S.settings;const G=S.plan&&S.plan.grid;const km=flowKeyMap();const seen=new Set();const out=[];
+  st.tanks.forEach(t=>[...t.inCols,...t.outCols].forEach(c=>{c=c.toUpperCase();if(seen.has(c))return;seen.add(c);
+    const k=km[c];const keys=k&&k.keys.length?k.keys:(G?[String(G.head[colIdx(c)]||'').trim()]:[]);keys.filter(Boolean).forEach(nm=>out.push({c,nm,rg:k&&k.rg}));}));
   return out.sort((a,b)=>b.nm.length-a.nm.length);}
 function parseFlows(text){const fl={};let rest=text;
-  for(const {c,nm} of flowCols()){
+  for(const {c,nm,rg} of flowCols()){if(fl[c]!=null)continue;
     const re=new RegExp('(^|[^0-9a-zçğıöşüA-ZÇĞİÖŞÜ])'+reEsc(nm)+'(?![0-9])[^\\d\\n]{0,25}?'+NUM,'iu');const m=re.exec(rest);
-    if(m){const v=parseNum(m[2].replace(/[.,]$/,''));if(!isNaN(v)){fl[c]=v;rest=rest.slice(0,m.index)+' '.repeat(m[0].length)+rest.slice(m.index+m[0].length);}}}
+    if(m){const v=parseNum(m[2].replace(/[.,]$/,''));if(!isNaN(v)&&(!rg||(v>=rg[0]&&v<=rg[1])))fl[c]=v;rest=rest.slice(0,m.index)+' '.repeat(m[0].length)+rest.slice(m.index+m[0].length);}}
   return fl;}
 function parseMessages(raw,fallbackT){
   const out=[];
@@ -247,6 +251,7 @@ function valAt(pts,t){if(!pts.length||t<pts[0].t||t>pts[pts.length-1].t)return n
 function trend(tk){
   const ms=tankMeas(tk.id);if(ms.length<2)return null;const last=ms[ms.length-1];
   let w=ms.filter(m=>m.t>=last.t-(S.settings.trendHours||6)*H);if(w.length<2)w=ms.slice(-2);
+  if(w[w.length-1].t-w[0].t<H){const old=ms.filter(m=>m.t<=last.t-H);if(!old.length)return null;const o=old[old.length-1];w=ms.filter(m=>m.t>=o.t);}
   const n=w.length,mx=w.reduce((s,m)=>s+m.t,0)/n,my=w.reduce((s,m)=>s+m.lv[tk.id],0)/n;
   let sxy=0,sxx=0;w.forEach(m=>{sxy+=(m.t-mx)*(m.lv[tk.id]-my);sxx+=(m.t-mx)**2;});
   if(!sxx)return null;const slope=sxy/sxx*H;
@@ -407,7 +412,11 @@ function vOlcum(){
   <div id="prev" class="preview"></div>
   <h2>Elle gir</h2>
   <label class="f">Saat</label><input type="datetime-local" id="mT" value="${dtLocal(Date.now())}">
+  <div class="sub">Sadece bildiğin kutuları doldur; boş kalanlar plandan devam eder. Soluk yazı o saatin plan değeri.</div>
   <div class="grid2">${st.tanks.map(t=>`<div><label class="f">${esc(t.name)} (m)</label><input inputmode="decimal" id="m_${t.id}" placeholder="örn. ${fmt((t.min+t.max)/2,1)}"></div>`).join('')}</div>
+  ${(()=>{const G=S.plan&&S.plan.grid;const seen=new Set();const cols=[];st.tanks.forEach(t=>[...t.inCols,...t.outCols].forEach(c=>{c=c.toUpperCase();if(!seen.has(c)){seen.add(c);cols.push(c);}}));
+    if(!cols.length)return '';const ci=S.plan?planIndex(Date.now()):-1;const pv=c=>S.plan&&ci>=0&&ci<S.plan.rows.length?flowAt(ci,c):null;
+    return `<label class="f" style="margin-top:10px">Debiler (m³/sa)</label><div class="grid2">${cols.map(c=>`<div><label class="f">${esc((flowKeyMap()[c]||{keys:[]}).keys[0]||(G?String(G.head[colIdx(c)]||c).trim():c))}</label><input inputmode="decimal" data-fc="${c}" placeholder="${pv(c)!=null?pv(c):''}"></div>`).join('')}</div>`;})()}
   <div class="row" style="margin-top:8px"><button class="btn pri" id="addM">Ekle</button></div>
   <h2>Kayıtlı ölçümler (${S.meas.length})</h2>
   ${S.meas.length?`<div class="scroll"><table><tr><th>Zaman</th>${st.tanks.map(t=>`<th class="n">${esc(t.name)}</th>`).join('')}<th></th></tr>${[...S.meas].reverse().slice(0,60).map(m=>`<tr><td>${fT(m.t)}<div class="sub">${m.src==='msg'?'mesaj':'elle'}</div></td>${st.tanks.map(t=>`<td class="n">${m.lv[t.id]!=null?fmt(m.lv[t.id],3)+' m':'—'}</td>`).join('')}<td class="n"><button class="x" data-del="${m.t}" title="Sil">×</button></td></tr>${m.fl?`<tr><td></td><td colspan="${st.tanks.length+1}" class="sub">Debi: ${flowTxt(m.fl)}</td></tr>`:''}`).join('')}</table></div>${S.meas.length>60?'<div class="sub">Son 60 ölçüm gösteriliyor.</div>':''}`:'<div class="sub">Henüz ölçüm yok.</div>'}`;
@@ -418,7 +427,9 @@ function vOlcum(){
     $('savePend').onclick=()=>{PENDING.forEach(p=>addMeas(p.t,p.lv,'msg',p.text,p.fl));save();toast(PENDING.length+' ölçüm kaydedildi');PENDING=null;render();};
     $('cancelPend').onclick=()=>{PENDING=null;$('prev').innerHTML='';};
   };
-  $('addM').onclick=()=>{const t=new Date($('mT').value).getTime();if(!t){toast('Saat gir');return;}const lv={};st.tanks.forEach(tk=>{const x=parseNum($('m_'+tk.id).value);if(!isNaN(x))lv[tk.id]=toMeters(x,tk);});if(!Object.keys(lv).length){toast('En az bir seviye gir');return;}addMeas(t,lv,'manual');save();toast('Eklendi');render();};
+  $('addM').onclick=()=>{const t=new Date($('mT').value).getTime();if(!t){toast('Saat gir');return;}const lv={};st.tanks.forEach(tk=>{const x=parseNum($('m_'+tk.id).value);if(!isNaN(x))lv[tk.id]=toMeters(x,tk);});
+    const fl={};v.querySelectorAll('[data-fc]').forEach(el=>{const x=parseNum(el.value);if(el.value.trim()&&!isNaN(x))fl[el.dataset.fc]=x;});
+    if(!Object.keys(lv).length&&!Object.keys(fl).length){toast('En az bir değer gir');return;}addMeas(t,lv,'manual','',fl);save();toast('Eklendi');render();};
   v.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(!confirm('Bu ölçüm silinsin mi?'))return;S.meas=S.meas.filter(m=>m.t!==+b.dataset.del);save();render();});
 }
 /* plandaki değişiklikler: renkli hücreler, notlar, 0'a inen/0'dan çıkan debiler */
@@ -561,7 +572,8 @@ function vAyar(){
   v.innerHTML=`<h2>Genel</h2>
    <label class="f">Uygulama adı</label><input id="sName" value="${esc(st.appName)}">
    <div class="grid2"><div><label class="f">Not sütunu</label><input id="sNote" value="${esc(st.noteCol||'')}"></div><div><label class="f">İlk veri satırı</label><input id="sFirst" inputmode="numeric" value="${st.firstRow||2}"></div>
-   <div><label class="f">Gidiş için son kaç saat</label><input id="sTrH" inputmode="numeric" value="${st.trendHours}"></div><div><label class="f">Gidiş kaç saat ileri</label><input id="sTrZ" inputmode="numeric" value="${st.trendHorizon}"></div></div>
+   <div><label class="f">Gidiş için son kaç saat</label><input id="sTrH" inputmode="numeric" value="${st.trendHours}"></div><div><label class="f">Gidiş kaç saat ileri</label><input id="sTrZ" inputmode="numeric" value="${st.trendHorizon}"></div>
+   <div style="grid-column:1/-1"><label class="f">Mesajdaki debi adları (her satıra bir sütun: <i>sütun: ad1, ad2 (min-max)</i>). Boş sütunlar Excel başlığıyla okunur.</label><textarea id="sFlowK" style="min-height:70px" placeholder="D: 1200 purge (150-200)">${esc(st.flowKeysText||'')}</textarea></div></div>
    <h2>Tanklar</h2>${st.tanks.map(tf).join('')}
    <div class="row"><button class="btn pri" id="sSave">Ayarları kaydet</button></div>
    <h2>Ayar dosyası</h2><div class="sub">Tesise özel ayarlar sadece bu cihazda durur. Ayar dosyasını buradan yükleyebilir ya da dışa aktarabilirsin.</div>
@@ -571,7 +583,7 @@ function vAyar(){
    <h2>Sil</h2><div class="row"><button class="btn dan" id="mDel">Tüm ölçümleri sil</button><button class="btn dan" id="aDel">Tüm veriyi sil</button></div>
    <div class="sub" style="margin:16px 0">Veriler sadece bu cihazın tarayıcı hafızasında tutulur, hiçbir sunucuya gönderilmez.</div>`;
   $('sSave').onclick=()=>{
-    st.appName=$('sName').value.trim()||'Tank Takip';st.noteCol=$('sNote').value.trim().toUpperCase();st.firstRow=parseInt($('sFirst').value)||2;st.trendHours=parseFloat($('sTrH').value)||6;st.trendHorizon=parseFloat($('sTrZ').value)||48;
+    st.appName=$('sName').value.trim()||'Tank Takip';st.noteCol=$('sNote').value.trim().toUpperCase();st.firstRow=parseInt($('sFirst').value)||2;st.trendHours=parseFloat($('sTrH').value)||6;st.trendHorizon=parseFloat($('sTrZ').value)||48;st.flowKeysText=$('sFlowK').value;
     v.querySelectorAll('[data-k]').forEach(el=>{const t=st.tanks[+el.dataset.i],k=el.dataset.k;if(['inCols','outCols','msgKeys','partKeys'].includes(k))t[k]=el.value.split(',').map(s=>s.trim()).filter(Boolean).map(s=>k.endsWith('Cols')?s.toUpperCase():s);else if(k==='name')t[k]=el.value.trim()||t[k];else if(k==='levelCol')t[k]=el.value.trim().toUpperCase();else{const n=parseNum(el.value);if(!isNaN(n))t[k]=n;}});
     save();toast('Kaydedildi'+(S.plan?' · planı yeni ayarlarla tekrar yüklemen gerekebilir':''));render();};
   const dl=(obj,name)=>{const b=new Blob([JSON.stringify(obj,null,1)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);};
