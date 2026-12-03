@@ -107,7 +107,7 @@ const DEF_SETTINGS={
 };
 let S=load();
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.settings)return s;}catch(e){}return {settings:JSON.parse(JSON.stringify(DEF_SETTINGS)),plan:null,meas:[]};}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast('Kaydedilemedi: '+e.message);}}
+function save(){OVC=null;try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){toast('Kaydedilemedi: '+e.message);}}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=(v,d=2)=>v==null||isNaN(v)?'—':v.toFixed(d).replace('.',',');
@@ -125,10 +125,10 @@ applyTheme();
 /* ---------- measurements ---------- */
 function tankMeas(id){return S.meas.filter(m=>m.lv[id]!=null).sort((a,b)=>a.t-b.t);}
 function lastMeas(id){const a=tankMeas(id);return a[a.length-1]||null;}
-function addMeas(t,lv,src,text){
+function addMeas(t,lv,src,text,fl){
   const ex=S.meas.find(m=>Math.abs(m.t-t)<60e3);
-  if(ex){Object.assign(ex.lv,lv);ex.src=src;if(text)ex.text=text;}
-  else S.meas.push({t,lv,src,text:text||''});
+  if(ex){Object.assign(ex.lv,lv);if(fl&&Object.keys(fl).length)ex.fl=Object.assign(ex.fl||{},fl);ex.src=src;if(text)ex.text=text;}
+  else S.meas.push({t,lv,src,text:text||'',...(fl&&Object.keys(fl).length?{fl}:{})});
   S.meas.sort((a,b)=>a.t-b.t);
 }
 function parseNum(s){
@@ -160,13 +160,24 @@ function parseBody(text){
   }
   return lv;
 }
+/* mesajdaki debiler: Excel başlık adlarıyla (ör. "1200 çekiş 1150", "Deka çekiş 1400") */
+function flowCols(){const st=S.settings;const G=S.plan&&S.plan.grid;if(!G)return [];const seen=new Set();const out=[];
+  st.tanks.forEach(t=>[...t.inCols,...t.outCols].forEach(c=>{c=c.toUpperCase();if(seen.has(c))return;seen.add(c);const nm=String(G.head[colIdx(c)]||'').trim();if(nm)out.push({c,nm});}));
+  return out.sort((a,b)=>b.nm.length-a.nm.length);}
+function parseFlows(text){const fl={};let rest=text;
+  for(const {c,nm} of flowCols()){
+    const re=new RegExp('(^|[^0-9a-zçğıöşüA-ZÇĞİÖŞÜ])'+reEsc(nm)+'(?![0-9])[^\\d\\n]{0,25}?'+NUM,'iu');const m=re.exec(rest);
+    if(m){const v=parseNum(m[2].replace(/[.,]$/,''));if(!isNaN(v)){fl[c]=v;rest=rest.slice(0,m.index)+' '.repeat(m[0].length)+rest.slice(m.index+m[0].length);}}}
+  return fl;}
 function parseMessages(raw,fallbackT){
   const out=[];
   const re=/^\s*\[?(\d{1,2})[./](\d{1,2})[./](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\]?\s*(?:-\s*)?([^:\n]{0,60}):/gm;
   const heads=[];let m;
   while((m=re.exec(raw))){let y=+m[3];if(y<100)y+=2000;heads.push({i:m.index,end:m.index+m[0].length,t:new Date(y,+m[2]-1,+m[1],+m[4],+m[5],+(m[6]||0)).getTime(),who:m[7].trim()});}
-  if(!heads.length){const lv=parseBody(raw);if(Object.keys(lv).length)out.push({t:fallbackT,lv,text:raw.trim()});return out;}
-  heads.forEach((h,k)=>{const body=raw.slice(h.end,k+1<heads.length?heads[k+1].i:raw.length);const lv=parseBody(body);if(Object.keys(lv).length)out.push({t:h.t,lv,text:body.trim(),who:h.who});});
+  const lvlTxt=b=>{let x=b;S.settings.tanks.forEach(t=>[...(t.msgKeys||[]),...(t.partKeys||[])].forEach(k=>{if(k)x=x.replace(new RegExp(reEsc(k)+'\\s*[:=]?\\s*'+NUM,'giu'),' ');}));return x;};
+  const one=(body,t,who)=>{const lv=parseBody(body);const fl=parseFlows(lvlTxt(body));if(Object.keys(lv).length||Object.keys(fl).length)out.push({t,lv,fl,text:body.trim(),who});};
+  if(!heads.length){one(raw,fallbackT);return out;}
+  heads.forEach((h,k)=>one(raw.slice(h.end,k+1<heads.length?heads[k+1].i:raw.length),h.t,h.who));
   return out;
 }
 
@@ -211,7 +222,18 @@ function gridFrom(wb,sheet,rows){
   for(let i=1;i<out.length;i++)if(out[i].b==null){out[i].b=out[i-1].b;out[i].lb=out[i-1].lb;}
   return {widths,head,rows:out,last};
 }
-function netRate(row,tk){if(!row)return null;if(row.d&&row.d[tk.id]!=null&&isFinite(row.d[tk.id]))return row.d[tk.id];let s=0;for(const c of tk.inCols){const v=row.f[c.toUpperCase()];if(v==null)return null;s+=v;}for(const c of tk.outCols){const v=row.f[c.toUpperCase()];if(v==null)return null;s-=v;}return s/tk.m3pm;}
+function ovMap(){if(OVC)return OVC;const P=S.plan;OVC={};if(!P||!P.rows.length)return OVC;const n=P.rows.length;
+  const obs=[];S.meas.forEach(m=>{if(m.fl)for(const c in m.fl)obs.push({t:m.t,c,v:m.fl[c]});});obs.sort((a,b)=>a.t-b.t);
+  obs.forEach(o=>{const i0=planIndex(o.t);if(i0<0||i0>=n||P.rows[i0].f[o.c]===undefined)return;const arr=OVC[o.c]||(OVC[o.c]=new Array(n));
+    for(let i=i0;i<n;i++){if(i>i0&&P.rows[i].f[o.c]!==P.rows[i-1].f[o.c])break;arr[i]=o.v;}});
+  return OVC;}
+function flowAt(i,c){const P=S.plan;const o=ovMap()[c];if(o&&o[i]!=null)return o[i];return P.rows[i].f[c];}
+function netRate(row,tk){if(!row)return null;
+  const ov=ovMap();let adj=0;if(Object.keys(ov).length){const i=planIndex(row.t);
+    for(const c0 of tk.inCols){const c=c0.toUpperCase();if(ov[c]&&ov[c][i]!=null&&row.f[c]!=null)adj+=ov[c][i]-row.f[c];}
+    for(const c0 of tk.outCols){const c=c0.toUpperCase();if(ov[c]&&ov[c][i]!=null&&row.f[c]!=null)adj-=ov[c][i]-row.f[c];}}
+  const base=netRate0(row,tk);return base==null?null:base+adj/tk.m3pm;}
+function netRate0(row,tk){if(!row)return null;if(row.d&&row.d[tk.id]!=null&&isFinite(row.d[tk.id]))return row.d[tk.id];let s=0;for(const c of tk.inCols){const v=row.f[c.toUpperCase()];if(v==null)return null;s+=v;}for(const c of tk.outCols){const v=row.f[c.toUpperCase()];if(v==null)return null;s-=v;}return s/tk.m3pm;}
 function planIndex(t){const P=S.plan;if(!P||!P.rows.length)return -1;return Math.floor((t-P.rows[0].t)/H);}
 function projectPlan(tk,t0,L0,tEnd){
   const P=S.plan;if(!P||!P.rows.length)return [];
@@ -313,6 +335,8 @@ function vPano(){
     const now=Math.min(...st.tanks.map(tk=>{const l=lastMeas(tk.id);return l?l.t:Date.now();}));
     const ev=planEvents(now-H);
     h+=`<h2>Yaklaşan değişiklikler</h2>`;
+    {const ov=ovMap();const ci=planIndex(Date.now());const act=Object.keys(ov).filter(c=>ci>=0&&ov[c][ci]!=null&&ov[c][ci]!==S.plan.rows[ci].f[c]);
+     if(act.length){const G=S.plan.grid;h+=`<div class="status amb" style="margin:6px 0 4px">Mesajdaki debiler kullanılıyor: ${act.map(c=>`${esc(String(G?G.head[colIdx(c)]:c).trim())} <b>${ov[c][ci]}</b> <span class="mut">(plan ${S.plan.rows[ci].f[c]})</span>`).join(' · ')}<br><span class="mut">Plandaki bir sonraki değişiklikte plana dönülür.</span></div>`;}}
     if(!ev.length)h+=`<div class="sub">Son ölçümden sonra planda işaretli değişiklik yok.</div>`;
     else{const item=e=>`<div class="ev"><div class="ev-t">${fT(e.t)}</div>${e.lines.map(x=>`<div>${x}</div>`).join('')}
         <div class="ev-l">${st.tanks.map(t=>{const x=valAt(proj[t.id],e.lvT);const c=x==null?'':(x<t.min||x>t.max)?'warn':(x<t.warnLow||x>t.warnHigh)?'amb':'';return `<span class="${c}">${e.mark[t.id]?'<b>':''}${esc(t.name.split(' ')[0])}: ${x==null?'—':fmt(x,1)+' m'}${e.mark[t.id]?'</b>':''}</span>`;}).join('')}</div></div>`;
@@ -371,7 +395,8 @@ function drawChart(tk,planPts){
 }
 function niceStep(x){const p=Math.pow(10,Math.floor(Math.log10(x)));const n=x/p;return (n<1.5?1:n<3?2:n<7?5:10)*p;}
 const dtLocal=t=>{const d=new Date(t);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16);};
-let PENDING=null;
+let PENDING=null;let OVC=null;
+function flowTxt(fl){const G=S.plan&&S.plan.grid;return Object.keys(fl).map(c=>esc(String(G?G.head[colIdx(c)]:c).trim())+' <b>'+fl[c]+'</b>').join(' · ');}
 function vOlcum(){
   const st=S.settings;const v=$('view');
   v.innerHTML=`<h2>Mesaj yapıştır</h2>
@@ -385,12 +410,12 @@ function vOlcum(){
   <div class="grid2">${st.tanks.map(t=>`<div><label class="f">${esc(t.name)} (m)</label><input inputmode="decimal" id="m_${t.id}" placeholder="örn. ${fmt((t.min+t.max)/2,1)}"></div>`).join('')}</div>
   <div class="row" style="margin-top:8px"><button class="btn pri" id="addM">Ekle</button></div>
   <h2>Kayıtlı ölçümler (${S.meas.length})</h2>
-  ${S.meas.length?`<div class="scroll"><table><tr><th>Zaman</th>${st.tanks.map(t=>`<th class="n">${esc(t.name)}</th>`).join('')}<th></th></tr>${[...S.meas].reverse().slice(0,60).map(m=>`<tr><td>${fT(m.t)}<div class="sub">${m.src==='msg'?'mesaj':'elle'}</div></td>${st.tanks.map(t=>`<td class="n">${m.lv[t.id]!=null?fmt(m.lv[t.id],3)+' m':'—'}</td>`).join('')}<td class="n"><button class="x" data-del="${m.t}" title="Sil">×</button></td></tr>`).join('')}</table></div>${S.meas.length>60?'<div class="sub">Son 60 ölçüm gösteriliyor.</div>':''}`:'<div class="sub">Henüz ölçüm yok.</div>'}`;
+  ${S.meas.length?`<div class="scroll"><table><tr><th>Zaman</th>${st.tanks.map(t=>`<th class="n">${esc(t.name)}</th>`).join('')}<th></th></tr>${[...S.meas].reverse().slice(0,60).map(m=>`<tr><td>${fT(m.t)}<div class="sub">${m.src==='msg'?'mesaj':'elle'}</div></td>${st.tanks.map(t=>`<td class="n">${m.lv[t.id]!=null?fmt(m.lv[t.id],3)+' m':'—'}</td>`).join('')}<td class="n"><button class="x" data-del="${m.t}" title="Sil">×</button></td></tr>${m.fl?`<tr><td></td><td colspan="${st.tanks.length+1}" class="sub">Debi: ${flowTxt(m.fl)}</td></tr>`:''}`).join('')}</table></div>${S.meas.length>60?'<div class="sub">Son 60 ölçüm gösteriliyor.</div>':''}`:'<div class="sub">Henüz ölçüm yok.</div>'}`;
   $('parse').onclick=()=>{
     const ft=new Date($('msgT').value).getTime()||Date.now();PENDING=parseMessages($('msg').value,ft);
-    if(!PENDING.length){$('prev').innerHTML=`<div class="warn">Seviye bulunamadı. Mesajda ${st.tanks.map(t=>'"'+esc((t.msgKeys||[])[0]||t.name)+'"').join(' ya da ')} geçmeli. Anahtar kelimeleri Ayarlar'dan değiştirebilirsin.</div>`;return;}
-    $('prev').innerHTML=`<table><tr><th>Zaman</th>${st.tanks.map(t=>`<th class="n">${esc(t.name)}</th>`).join('')}</tr>${PENDING.map(p=>`<tr><td>${fT(p.t)}</td>${st.tanks.map(t=>{const x=p.lv[t.id];const c=x!=null&&(x<t.min||x>t.max)?'warn':'';return `<td class="n ${c}">${x!=null?fmt(x,3)+' m':'—'}</td>`;}).join('')}</tr>`).join('')}</table><div class="row" style="margin-top:8px"><button class="btn pri" id="savePend">${PENDING.length} ölçümü kaydet</button><button class="btn" id="cancelPend">Vazgeç</button></div>`;
-    $('savePend').onclick=()=>{PENDING.forEach(p=>addMeas(p.t,p.lv,'msg',p.text));save();toast(PENDING.length+' ölçüm kaydedildi');PENDING=null;render();};
+    if(!PENDING.length){$('prev').innerHTML=`<div class="warn">Seviye ya da debi bulunamadı. Mesajda ${st.tanks.map(t=>'"'+esc((t.msgKeys||[])[0]||t.name)+'"').join(' ya da ')} geçmeli. Anahtar kelimeleri Ayarlar'dan değiştirebilirsin.</div>`;return;}
+    $('prev').innerHTML=`<table><tr><th>Zaman</th>${st.tanks.map(t=>`<th class="n">${esc(t.name)}</th>`).join('')}</tr>${PENDING.map(p=>`<tr><td>${fT(p.t)}</td>${st.tanks.map(t=>{const x=p.lv[t.id];const c=x!=null&&(x<t.min||x>t.max)?'warn':'';return `<td class="n ${c}">${x!=null?fmt(x,3)+' m':'—'}</td>`;}).join('')}</tr>${Object.keys(p.fl||{}).length?`<tr><td></td><td colspan="${st.tanks.length}" class="sub">Debi: ${flowTxt(p.fl)}</td></tr>`:''}`).join('')}</table><div class="row" style="margin-top:8px"><button class="btn pri" id="savePend">${PENDING.length} ölçümü kaydet</button><button class="btn" id="cancelPend">Vazgeç</button></div>`;
+    $('savePend').onclick=()=>{PENDING.forEach(p=>addMeas(p.t,p.lv,'msg',p.text,p.fl));save();toast(PENDING.length+' ölçüm kaydedildi');PENDING=null;render();};
     $('cancelPend').onclick=()=>{PENDING=null;$('prev').innerHTML='';};
   };
   $('addM').onclick=()=>{const t=new Date($('mT').value).getTime();if(!t){toast('Saat gir');return;}const lv={};st.tanks.forEach(tk=>{const x=parseNum($('m_'+tk.id).value);if(!isNaN(x))lv[tk.id]=toMeters(x,tk);});if(!Object.keys(lv).length){toast('En az bir seviye gir');return;}addMeas(t,lv,'manual');save();toast('Eklendi');render();};
@@ -409,7 +434,7 @@ function planEvents(fromT){
       for(let c=2;c<=G.last;c++){if(c===noteI)continue;const nm=(G.head[c]||'').trim();
         if(lvlC[c]!=null){if(isCol(R.fl[c]))mark[lvlC[c]]=1;continue;}
         if(!flowC.has(c))continue;
-        const a=num(Q.v[c]),b=num(R.v[c]);if(a==null||b==null||a===b)continue;
+        const ov=ovMap()[String.fromCharCode(65+c)];const a=ov&&ov[i-1]!=null?ov[i-1]:num(Q.v[c]),b=num(R.v[c]);if(a==null||b==null||a===b)continue;
         const zero=(a===0)!==(b===0);
         if(isCol(R.fl[c])||zero)lines.push(`${esc(nm)}: ${a} → <b>${b}</b>${b===0?' (duruyor)':a===0?' (başlıyor)':''}`);}}
     if(row.note)lines.unshift(`<b>${esc(row.note)}</b>`);
@@ -443,7 +468,7 @@ function sheetCanvas(hours){
     for(let c=1;c<=G.last;c++){
       let fill=R.fl[c];const past=i<cur&&c>=2&&c<=blackTo;if(past)fill='#000000';
       if(fill){g.fillStyle=fill;g.fillRect(X[c],y,W[c],RH);}
-      let s=R.v[c];for(const id in lv){const L=lv[id];if(L.col===c&&L.arr[i]!=null)s=fmt(L.arr[i],R.dec[id]!=null?R.dec[id]:2).replace(',','.');}
+      let s=R.v[c];{const cc=String.fromCharCode(65+c);const o=ovMap()[cc];if(o&&o[i]!=null&&o[i]!==P.rows[i].f[cc]&&!(i<cur)){s=String(o[i]);g.fillStyle='#CFE2F3';g.fillRect(X[c],y,W[c],RH);}}for(const id in lv){const L=lv[id];if(L.col===c&&L.arr[i]!=null)s=fmt(L.arr[i],R.dec[id]!=null?R.dec[id]:2).replace(',','.');}
       if(!past)cellTxt(s,c,y,RH,false,13);
     }}
   /* gün etiketleri (A sütunu, görünen kısmın ortasında) */
@@ -508,6 +533,8 @@ function vPlan(){
     for(let r=(st.firstRow||2)-1;r<=rng.e.r;r++){const a=tx(sh,{r,c:0});if(a)days.push({r,a,hid:rows[r]&&rows[r].hidden});if(firstVis<0&&!(rows[r]&&rows[r].hidden)&&tx(sh,{r,c:1}))firstVis=r;}
     if(!days.length){$('dayBox').innerHTML='<div class="sub warn">A sütununda gün adı bulunamadı.</div>';return;}
     let def=days[0].r;days.forEach(d=>{if(d.r<=firstVis)def=d.r;});
+    const wd=a=>{const x=a.toLocaleLowerCase('tr').trim();if(/^(pazartesi|pzt|pts)/.test(x))return 1;if(/^paz/.test(x))return 0;if(/^sal/.test(x))return 2;if(/^(çar|car)/.test(x))return 3;if(/^per/.test(x))return 4;if(/^(cumartesi|cmt|cts)/.test(x))return 6;if(/^cum/.test(x))return 5;return null;};
+    const today=new Date(Date.now()).getDay();const cand=days.filter(d=>wd(d.a)===today&&d.r>=firstVis-24);if(cand.length)def=cand[0].r;
     $('dayBox').innerHTML=`<label class="f">Bugün Excel'de hangi gün?</label><select id="pday">${days.map(d=>`<option value="${d.r}" ${d.r===def?'selected':''}>${esc(d.a)} — ${d.r+1}. satır</option>`).join('')}</select><div id="pchk" class="status ok" style="display:none"></div>`;
     $('pday').onchange=chk;chk();};
   sheetSel();if(WB){$('ps').onchange=daySel;daySel();}
